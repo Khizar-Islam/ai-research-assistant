@@ -314,6 +314,21 @@ export function createGenerator(deps: GeneratorDeps = {}) {
         raw.text = first;
         await onDelta(first);
         // Text has reached the user: one attempt, and no fallback.
+        // A failure from here on means the stream stopped part-way. Seen live (29 Oct 2026,
+        // gemini-3.6-flash): Google's response body ended in the middle of an event, which
+        // the SDK reports as a bare "Incomplete JSON segment at the end". Still a transient
+        // "unavailable", but the log line says what happened and how far the answer got.
+        const midStream: RetryOptions = {
+          ...retryOptions(NO_RETRY_POLICY, now()),
+          makeError: (code, message, options) =>
+            new GenerationError(
+              code,
+              code === "unavailable"
+                ? `Answer stream from ${model} was cut off after ${raw.text.length} characters had been sent (not retried). Try again later.`
+                : message,
+              options,
+            ),
+        };
         await withRetry(
           cancellable(async () => {
             for (let next = await pieces!.next(); !next.done; next = await pieces!.next()) {
@@ -323,7 +338,7 @@ export function createGenerator(deps: GeneratorDeps = {}) {
               await onDelta(next.value.text);
             }
           }),
-          retryOptions(NO_RETRY_POLICY, now()),
+          midStream,
           retryDeps,
         );
       }

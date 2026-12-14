@@ -250,6 +250,46 @@ describe("streamAnswer", () => {
     assert.deepEqual(deltas, ["Fresnel "]);
   });
 
+  // Seen live on 29 Oct 2026: Google's response body ended in the middle of an event, and
+  // the SDK's stream parser threw this exact error a few seconds into the answer.
+  it("reports a stream cut off mid-answer as 'unavailable', says so in the error, and never retries", async () => {
+    const cutOff = new Error("Incomplete JSON segment at the end");
+    const { result, deltas, requests, time } = await run(() => [{ text: "Fresnel " }, { text: "designed" }, cutOff]);
+
+    await assert.rejects(result, (error: Error) => {
+      assert.ok(error instanceof GenerationError);
+      assert.equal(error.code, "unavailable");
+      assert.equal(error.message, "Answer stream from test-model was cut off after 16 characters had been sent (not retried). Try again later.");
+      assert.equal(error.cause, cutOff, "the SDK's own error stays attached for the log");
+      return true;
+    });
+    assert.equal(requests.length, 1, "no second request: the user already saw text");
+    assert.deepEqual(time.waits, []);
+    assert.deepEqual(deltas, ["Fresnel ", "designed"]);
+  });
+
+  it("retries a stream cut off before any text, so the user never sees it", async () => {
+    const { result, deltas, requests, time } = await run((call) =>
+      call === 1 ? [{ text: "" }, new Error("Incomplete JSON segment at the end")] : [{ text: "Answer [1]." }, { finishReason: "STOP" }],
+    );
+    assert.equal((await result).text, "Answer [1].");
+    assert.equal(requests.length, 2);
+    assert.deepEqual(deltas, ["Answer [1]."]);
+    assert.ok(
+      time.logs.some((line) => line.includes("attempt 1/3: request failed (Error: Incomplete JSON segment at the end), waiting 1s")),
+      time.logs.join("\n"),
+    );
+  });
+
+  it("keeps the usual 'busy' message for a rate limit that arrives mid-answer", async () => {
+    const { result } = await run(() => [{ text: "Fresnel " }, apiError(429)]);
+    await assert.rejects(result, (error: Error) => {
+      assert.equal((error as GenerationError).code, "rate_limited");
+      assert.match(error.message, /busy \(rate limit\)/);
+      return true;
+    });
+  });
+
   it("reports a stream that ends blocked by safety filters, even after text was sent", async () => {
     const { result } = await run(() => [{ text: "Partial" }, { finishReason: "SAFETY" }]);
     await assert.rejects(result, (error: Error) => (error as GenerationError).code === "blocked");
