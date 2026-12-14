@@ -1,0 +1,41 @@
+# Keeps the free Supabase project from being paused for inactivity (it pauses after about
+# 7 days without database activity). GET /api/health runs a real database query, so calling
+# it every 2 days counts as activity. See DEPLOY.md, "Free-plan behaviour".
+name: Keep database awake
+
+on:
+  schedule:
+    # 04:23 UTC on odd days of the month (1, 3, 5 … 31). GitHub cron times are UTC.
+    - cron: "23 4 */2 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Call /api/health until the database answers
+        env:
+          HEALTH_URL: https://footnote-api-ph63.onrender.com/api/health
+        run: |
+          # Render's free plan sleeps when idle and can take about a minute to wake, so
+          # each attempt gets 90 s and there are up to 5 attempts, 20 s apart.
+          for attempt in 1 2 3 4 5; do
+            rm -f body.json
+            status=$(curl --silent --show-error --max-time 90 \
+              --output body.json --write-out '%{http_code}' "$HEALTH_URL" || true)
+            echo "Attempt $attempt: HTTP ${status:-none}"
+            if [ "$status" = "200" ] && grep -qF '"database":"connected"' body.json; then
+              cat body.json
+              echo
+              echo "Database is connected."
+              exit 0
+            fi
+            if [ -s body.json ]; then cat body.json; echo; fi
+            if [ "$attempt" -lt 5 ]; then sleep 20; fi
+          done
+          echo "::error::No HTTP 200 with \"database\":\"connected\" after 5 attempts."
+          exit 1

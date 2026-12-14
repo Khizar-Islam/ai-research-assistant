@@ -91,8 +91,15 @@ Never set `AUTH_DEV_LOGIN` on Vercel: a production build that sees it refuses to
   512 MB; `backend/src/middleware/uploadSlots.ts`). Counted in memory, so the count resets
   on restart. Over the cap, the upload is refused with a "try again" message. If a parse
   hangs, its slot is freed automatically after 30 minutes.
-- **Supabase pauses** a project after ~7 days of no activity. `/api/health` then returns
-  503; resume it from the Supabase dashboard.
+- **Supabase pauses** a project after ~7 days of no activity (it happened on 17 Nov 2026).
+  `/api/health` then returns 503; resume it from the Supabase dashboard.
+- **Keep-alive workflow** (`.github/workflows/keep-alive.yml`) prevents that pause: every
+  2 days GitHub Actions calls `/api/health`, which runs a real database query, and the run
+  fails (GitHub emails a red X) if the database does not answer. Every 2 days means even two
+  skipped runs in a row stay under 7 days. Each run wakes Render for about 15 minutes: about
+  16 runs a month, roughly 4 of the 750 free hours. Known limit: GitHub disables scheduled
+  workflows in a repo with no commits for 60 days. It emails a warning first, and one click
+  in the Actions tab re-enables it. It can also be run by hand there ("Run workflow").
 - **Gemini free tier** has per-minute and per-day limits, and Google may use free-tier
   inputs (uploaded documents included) to improve its products.
 - **Google sign-in only works on the production domain**, not on Vercel preview URLs.
